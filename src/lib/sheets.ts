@@ -3,17 +3,21 @@ import type { Convite, Convidado, ConviteComConvidados } from '@/types'
 
 function getAuth() {
   const email = process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL
-  const key = process.env.GOOGLE_PRIVATE_KEY?.replace(/\\n/g, '\n')
+  const rawKey = process.env.GOOGLE_PRIVATE_KEY
 
-  if (!email || !key) {
+  if (!email || !rawKey) {
     throw new Error('Credenciais do Google não configuradas nas variáveis de ambiente.')
   }
 
-  return new google.auth.GoogleAuth({
-    credentials: {
-      client_email: email,
-      private_key: key,
-    },
+  // Remove aspas externas se existirem e converte \n literal em quebra de linha real
+  const key = rawKey
+    .replace(/^"|"$/g, '')
+    .replace(/\\n/g, '\n')
+
+  // Usa JWT diretamente — mais compatível com Node.js moderno no Vercel
+  return new google.auth.JWT({
+    email,
+    key,
     scopes: ['https://www.googleapis.com/auth/spreadsheets'],
   })
 }
@@ -29,7 +33,6 @@ const SPREADSHEET_ID = process.env.GOOGLE_SPREADSHEET_ID!
 export async function getConviteByToken(token: string): Promise<ConviteComConvidados | null> {
   const sheets = getSheets()
 
-  // Busca aba CONVITES
   const convitesRes = await sheets.spreadsheets.values.get({
     spreadsheetId: SPREADSHEET_ID,
     range: 'CONVITES!A2:G',
@@ -50,7 +53,6 @@ export async function getConviteByToken(token: string): Promise<ConviteComConvid
     token: conviteRow[6],
   }
 
-  // Busca aba CONVIDADOS
   const convidadosRes = await sheets.spreadsheets.values.get({
     spreadsheetId: SPREADSHEET_ID,
     range: 'CONVIDADOS!A2:F',
@@ -75,11 +77,10 @@ export async function getConviteByToken(token: string): Promise<ConviteComConvid
 
 export async function confirmarPresenca(
   token: string,
-  confirmacoes: Record<string, boolean> // { idConvidado: true/false }
+  confirmacoes: Record<string, boolean>
 ): Promise<void> {
   const sheets = getSheets()
 
-  // 1. Busca todas as linhas de CONVIDADOS
   const convidadosRes = await sheets.spreadsheets.values.get({
     spreadsheetId: SPREADSHEET_ID,
     range: 'CONVIDADOS!A2:F',
@@ -87,34 +88,23 @@ export async function confirmarPresenca(
 
   const rows = convidadosRes.data.values ?? []
 
-  // 2. Monta as atualizações de status por convidado
   const requests = rows
     .map((row, idx) => {
       const idConvidado = row[0]
       if (!(idConvidado in confirmacoes)) return null
-
       const novoStatus = confirmacoes[idConvidado] ? 'Confirmado' : 'Recusado'
-      const sheetRow = idx + 2 // +1 header, +1 porque idx começa em 0
-
-      return {
-        range: `CONVIDADOS!D${sheetRow}`,
-        values: [[novoStatus]],
-      }
+      const sheetRow = idx + 2
+      return { range: `CONVIDADOS!D${sheetRow}`, values: [[novoStatus]] }
     })
     .filter(Boolean) as { range: string; values: string[][] }[]
 
   if (requests.length === 0) return
 
-  // 3. Atualiza os status dos convidados (batch)
   await sheets.spreadsheets.values.batchUpdate({
     spreadsheetId: SPREADSHEET_ID,
-    requestBody: {
-      valueInputOption: 'RAW',
-      data: requests,
-    },
+    requestBody: { valueInputOption: 'RAW', data: requests },
   })
 
-  // 4. Recalcula total de confirmados e atualiza aba CONVITES
   const convitesRes = await sheets.spreadsheets.values.get({
     spreadsheetId: SPREADSHEET_ID,
     range: 'CONVITES!A2:G',
@@ -126,21 +116,18 @@ export async function confirmarPresenca(
 
   const conviteId = conviteRows[conviteIdx][0]
 
-  // Busca convidados atualizados para recontagem
   const convidadosAtualizadosRes = await sheets.spreadsheets.values.get({
     spreadsheetId: SPREADSHEET_ID,
     range: 'CONVIDADOS!A2:F',
   })
 
-  const convidadosAtualizados = convidadosAtualizadosRes.data.values ?? []
-  const totalConfirmados = convidadosAtualizados.filter(
+  const totalConfirmados = (convidadosAtualizadosRes.data.values ?? []).filter(
     (row) => row[1] === conviteId && row[3] === 'Confirmado'
   ).length
 
-  const conviteSheetRow = conviteIdx + 2
   await sheets.spreadsheets.values.update({
     spreadsheetId: SPREADSHEET_ID,
-    range: `CONVITES!E${conviteSheetRow}`,
+    range: `CONVITES!E${conviteIdx + 2}`,
     valueInputOption: 'RAW',
     requestBody: { values: [[totalConfirmados]] },
   })
