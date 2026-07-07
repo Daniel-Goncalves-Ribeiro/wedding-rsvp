@@ -131,7 +131,7 @@ export default function ConvitePage({ params }: { params: { token: string } }) {
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
                 <path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 01-2 2H5a2 2 0 01-2-2V5a2 2 0 012-2h11"/>
               </svg>
-              Confirmar presença até dia 27/02/2027
+              Confirmar presença
             </button>
 
             <a
@@ -174,7 +174,7 @@ export default function ConvitePage({ params }: { params: { token: string } }) {
                 {/* Cabeçalho do modal */}
                 <div className={styles.modalHeader}>
                   <div>
-                    <p className={styles.modalEyebrow}>confirme sua presença</p>
+                    <p className={styles.modalEyebrow}>confirme sua presença até dia 27/02/2027</p>
                     <p className={styles.modalTitle}>{data.convite.nomeConvite}</p>
                   </div>
                   <button className={styles.btnX} onClick={() => setModalOpen(false)} aria-label="Fechar">✕</button>
