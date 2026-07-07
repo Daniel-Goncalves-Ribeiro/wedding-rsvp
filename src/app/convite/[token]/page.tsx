@@ -117,7 +117,7 @@ export default function ConvitePage({ params }: { params: { token: string } }) {
           {/* Hierarquia: eyebrow → nomes → data → local */}
           <p className={styles.eyebrow}>você está convidado ao casamento de</p>
           <h1 className={styles.names}>
-            Keyla <span className={styles.amp}>&amp;</span> Daniel
+            Keyla <span className={styles.amp}>&amp;</span>  Daniel
           </h1>
       <p className={styles.date}>13 · 03 · 2027 às 14h</p>
           <p className={styles.venue}>Espaço Tô à Toa · Bragança Paulista – SP</p>
