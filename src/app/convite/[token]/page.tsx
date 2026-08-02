@@ -119,7 +119,7 @@ export default function ConvitePage({ params }: { params: { token: string } }) {
           <h1 className={styles.names}>
             Keyla <span className={styles.amp}>&amp;</span>&nbsp; Daniel
           </h1>
-      <p className={styles.date}>13 · 03 · 2027 às 14h</p>
+      <p className={styles.date}>13 · 03 · 2027 às 14h30</p>
           <p className={styles.venue}>Espaço Tô à Toa · Bragança Paulista – SP</p>
 
           {/* Botões */}
