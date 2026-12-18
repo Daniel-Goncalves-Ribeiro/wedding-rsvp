@@ -253,10 +253,8 @@
   transition: border-color 0.18s, background 0.18s;
 }
 
-.item:has(.checkbox:checked) {
-  border-color: #8A9F7A;
-  background: #F2F6EF;
-}
+.itemSim { border-color: #8A9F7A; background: #F2F6EF; }
+.itemNao { border-color: #D8B8B0; background: #FAF1EF; }
 
 .label {
   display: flex;
@@ -276,34 +274,53 @@
   flex: 1;
 }
 
-.toggle { position: relative; flex-shrink: 0; }
+.choices { display: flex; gap: 0.4rem; flex-shrink: 0; }
 
-.checkbox {
-  position: absolute;
-  opacity: 0;
-  width: 0;
-  height: 0;
-}
-
-.pill {
-  display: inline-block;
-  padding: 0.3rem 0.8rem;
+.choice {
+  padding: 0.35rem 0.75rem;
   font-family: 'Inter', sans-serif;
   font-size: 0.65rem;
   font-weight: 500;
   letter-spacing: 0.04em;
   border-radius: 3px;
-  transition: background 0.18s, color 0.18s;
   white-space: nowrap;
   cursor: pointer;
-}
-
-.pillOn  { background: #3D5A3E; color: #fff; }
-.pillOff {
   background: transparent;
   color: #6B6B5A;
   border: 1px solid #C8C4B4;
+  transition: background 0.18s, color 0.18s, border-color 0.18s;
 }
+
+.choiceSim { background: #3D5A3E; color: #fff; border-color: #3D5A3E; }
+.choiceNao { background: #9A4A3E; color: #fff; border-color: #9A4A3E; }
+
+.erroSalvar {
+  font-family: 'Inter', sans-serif;
+  font-size: 0.75rem;
+  color: #9A4A3E;
+  margin-bottom: 0.6rem;
+  text-align: center;
+}
+
+.giftFab {
+  position: fixed;
+  right: 1.1rem;
+  bottom: calc(1.1rem + env(safe-area-inset-bottom));
+  width: 54px;
+  height: 54px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(61, 90, 62, 0.95);
+  color: #fff;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+  z-index: 50;
+  transition: background 0.2s, transform 0.2s;
+}
+
+.giftFab:hover { background: #5A7A5B; transform: scale(1.05); }
 
 /* ── Botão confirmar dentro do modal ────────────────────────────── */
 .btnConfirm {

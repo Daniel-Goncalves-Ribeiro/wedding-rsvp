@@ -1,5 +1,7 @@
 import { google } from 'googleapis'
-import type { Convite, Convidado, ConviteComConvidados } from '@/types'
+import { createHmac } from 'crypto'
+import { STATUS_VALIDOS } from '@/types'
+import type { Convite, Convidado, ConviteComConvidados, Presente, StatusConvidado } from '@/types'
 
 function getAuth() {
   const email = process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL
@@ -27,6 +29,12 @@ function getSheets() {
 }
 
 const SPREADSHEET_ID = process.env.GOOGLE_SPREADSHEET_ID!
+
+export class RequestError extends Error {
+  constructor(public status: number, message: string) {
+    super(message)
+  }
+}
 
 // ─── Leitura ────────────────────────────────────────────────────────────────
 
@@ -65,7 +73,7 @@ export async function getConviteByToken(token: string): Promise<ConviteComConvid
       id: row[0],
       idConvite: row[1],
       nome: row[2],
-      status: (row[3] as Convidado['status']) ?? 'Pendente',
+      status: STATUS_VALIDOS.includes(row[3]) ? (row[3] as StatusConvidado) : 'Pendente',
       obs: row[4] ?? '',
       custo: row[5] ?? '',
     }))
@@ -77,58 +85,191 @@ export async function getConviteByToken(token: string): Promise<ConviteComConvid
 
 export async function confirmarPresenca(
   token: string,
-  confirmacoes: Record<string, boolean>
+  confirmacoes: Record<string, StatusConvidado>
 ): Promise<void> {
+  for (const status of Object.values(confirmacoes)) {
+    if (!STATUS_VALIDOS.includes(status)) throw new RequestError(400, 'Dados inválidos.')
+  }
+
   const sheets = getSheets()
-
-  const convidadosRes = await sheets.spreadsheets.values.get({
-    spreadsheetId: SPREADSHEET_ID,
-    range: 'CONVIDADOS!A2:F',
-  })
-
-  const rows = convidadosRes.data.values ?? []
-
-  const requests = rows
-    .map((row, idx) => {
-      const idConvidado = row[0]
-      if (!(idConvidado in confirmacoes)) return null
-      const novoStatus = confirmacoes[idConvidado] ? 'Confirmado' : 'Recusado'
-      const sheetRow = idx + 2
-      return { range: `CONVIDADOS!D${sheetRow}`, values: [[novoStatus]] }
-    })
-    .filter(Boolean) as { range: string; values: string[][] }[]
-
-  if (requests.length === 0) return
-
-  await sheets.spreadsheets.values.batchUpdate({
-    spreadsheetId: SPREADSHEET_ID,
-    requestBody: { valueInputOption: 'RAW', data: requests },
-  })
 
   const convitesRes = await sheets.spreadsheets.values.get({
     spreadsheetId: SPREADSHEET_ID,
     range: 'CONVITES!A2:G',
   })
-
   const conviteRows = convitesRes.data.values ?? []
   const conviteIdx = conviteRows.findIndex((row) => row[6] === token)
-  if (conviteIdx === -1) return
-
+  if (conviteIdx === -1) throw new RequestError(404, 'Convite não encontrado.')
   const conviteId = conviteRows[conviteIdx][0]
 
-  const convidadosAtualizadosRes = await sheets.spreadsheets.values.get({
+  const convidadosRes = await sheets.spreadsheets.values.get({
     spreadsheetId: SPREADSHEET_ID,
     range: 'CONVIDADOS!A2:F',
   })
+  const rows = convidadosRes.data.values ?? []
 
-  const totalConfirmados = (convidadosAtualizadosRes.data.values ?? []).filter(
-    (row) => row[1] === conviteId && row[3] === 'Confirmado'
-  ).length
+  const atualizacoes: { range: string; values: string[][] }[] = []
+  let totalConfirmados = 0
+
+  rows.forEach((row, idx) => {
+    if (row[1] !== conviteId) return
+    let status: string = row[3]
+    const novo = confirmacoes[row[0]]
+    if (novo && novo !== status) {
+      atualizacoes.push({ range: `CONVIDADOS!D${idx + 2}`, values: [[novo]] })
+      status = novo
+    }
+    if (status === 'Confirmado') totalConfirmados++
+  })
+
+  if (atualizacoes.length === 0) return
+
+  await sheets.spreadsheets.values.batchUpdate({
+    spreadsheetId: SPREADSHEET_ID,
+    requestBody: { valueInputOption: 'RAW', data: atualizacoes },
+  })
 
   await sheets.spreadsheets.values.update({
     spreadsheetId: SPREADSHEET_ID,
     range: `CONVITES!E${conviteIdx + 2}`,
     valueInputOption: 'RAW',
     requestBody: { values: [[totalConfirmados]] },
+  })
+}
+
+// ─── Presentes ───────────────────────────────────────────────────────────────
+
+const PRESENTES_RANGE = 'PRESENTES!A2:D'
+const STATUS_DISPONIVEL = 'Disponível'
+const STATUS_ESCOLHIDO = 'Escolhido'
+const MAX_PRESENTES = 300
+
+function marca(token: string, idPresente: string): string {
+  const secret = process.env.PRESENTES_SECRET
+  if (!secret) throw new Error('PRESENTES_SECRET não configurada nas variáveis de ambiente.')
+  return createHmac('sha256', secret).update(`${token}:${idPresente}`).digest('hex').slice(0, 24)
+}
+
+function normalizar(texto: string): string {
+  return texto
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim()
+}
+
+async function exigirConvite(sheets: ReturnType<typeof getSheets>, token: string) {
+  if (!token || typeof token !== 'string' || token.length > 40) {
+    throw new RequestError(404, 'Convite não encontrado.')
+  }
+  const res = await sheets.spreadsheets.values.get({
+    spreadsheetId: SPREADSHEET_ID,
+    range: 'CONVITES!G2:G',
+  })
+  const existe = (res.data.values ?? []).some((row) => row[0] === token)
+  if (!existe) throw new RequestError(404, 'Convite não encontrado.')
+}
+
+async function lerPresentes(sheets: ReturnType<typeof getSheets>): Promise<string[][]> {
+  const res = await sheets.spreadsheets.values.get({
+    spreadsheetId: SPREADSHEET_ID,
+    range: PRESENTES_RANGE,
+  })
+  return (res.data.values ?? []) as string[][]
+}
+
+export async function listarPresentes(token: string): Promise<Presente[]> {
+  const sheets = getSheets()
+  await exigirConvite(sheets, token)
+  const rows = await lerPresentes(sheets)
+
+  return rows
+    .filter((row) => row[0] && row[1])
+    .map((row) => {
+      const escolhido = row[2] === STATUS_ESCOLHIDO
+      return {
+        id: row[0],
+        nome: row[1],
+        escolhido,
+        meu: escolhido && !!row[3] && row[3] === marca(token, row[0]),
+      }
+    })
+}
+
+export async function salvarPresentes(
+  token: string,
+  escolher: string[],
+  desmarcar: string[]
+): Promise<{ indisponiveis: string[] }> {
+  const sheets = getSheets()
+  await exigirConvite(sheets, token)
+  const rows = await lerPresentes(sheets)
+
+  const paraEscolher = new Set(escolher)
+  const paraDesmarcar = new Set(desmarcar)
+  const atualizacoes: { range: string; values: string[][] }[] = []
+  const indisponiveis: string[] = []
+
+  rows.forEach((row, idx) => {
+    const id = row[0]
+    if (!id) return
+    const escolhido = row[2] === STATUS_ESCOLHIDO
+    const meu = escolhido && !!row[3] && row[3] === marca(token, id)
+    const linha = idx + 2
+
+    if (paraEscolher.has(id) && !meu) {
+      if (escolhido) {
+        indisponiveis.push(row[1])
+      } else {
+        atualizacoes.push({
+          range: `PRESENTES!C${linha}:D${linha}`,
+          values: [[STATUS_ESCOLHIDO, marca(token, id)]],
+        })
+      }
+    } else if (paraDesmarcar.has(id) && meu) {
+      atualizacoes.push({
+        range: `PRESENTES!C${linha}:D${linha}`,
+        values: [[STATUS_DISPONIVEL, '']],
+      })
+    }
+  })
+
+  if (atualizacoes.length > 0) {
+    await sheets.spreadsheets.values.batchUpdate({
+      spreadsheetId: SPREADSHEET_ID,
+      requestBody: { valueInputOption: 'RAW', data: atualizacoes },
+    })
+  }
+
+  return { indisponiveis }
+}
+
+export async function adicionarPresente(token: string, nomeBruto: string): Promise<void> {
+  const nome = String(nomeBruto ?? '').replace(/\s+/g, ' ').trim()
+  if (nome.length < 2 || nome.length > 60 || !normalizar(nome)) {
+    throw new RequestError(400, 'Digite um nome de presente entre 2 e 60 caracteres.')
+  }
+
+  const sheets = getSheets()
+  await exigirConvite(sheets, token)
+  const rows = await lerPresentes(sheets)
+
+  if (rows.length >= MAX_PRESENTES) {
+    throw new RequestError(400, 'A lista de presentes atingiu o limite.')
+  }
+  const chave = normalizar(nome)
+  if (rows.some((row) => row[1] && normalizar(row[1]) === chave)) {
+    throw new RequestError(409, 'Esse presente já está na lista.')
+  }
+
+  const maiorId = rows.reduce((max, row) => Math.max(max, Number(row[0]) || 0), 0)
+
+  await sheets.spreadsheets.values.append({
+    spreadsheetId: SPREADSHEET_ID,
+    range: 'PRESENTES!A:D',
+    valueInputOption: 'RAW',
+    insertDataOption: 'INSERT_ROWS',
+    requestBody: { values: [[String(maiorId + 1), nome, STATUS_DISPONIVEL, '']] },
   })
 }
